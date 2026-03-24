@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+ <meta charset="UTF-8">
+ <meta name="viewport" content="width=device-width, initial-scale=1.0">
+ <title>Plurino Liquid Chrome</title>
+ <style>
+ body { margin: 0; overflow: hidden; background-color: #020202; font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; user-select: none; }
+ #overlay { position: absolute; top: 50%; left: 0; width: 100%; text-align: center; color: white; pointer-events: none; transform: translateY(-50%); }
+ h1 { font-weight: 300; letter-spacing: 10px; margin: 0; font-size: 2rem; color: #ffffff; text-shadow: 0 0 20px rgba(255,255,255,0.5); }
+ p { font-size: 0.8rem; letter-spacing: 2px; color: #888; margin-top: 10px; }
+ </style>
+ <script type="importmap">
+ {
+ "imports": {
+ "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+ "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+ }
+ }
+ </script>
+</head>
+<body>
+ <div id="overlay">
+ <h1>PLURINO</h1>
+ <p>CLICK AND HOLD TO FORM EMBLEM</p>
+ </div>
+
+ <script type="module">
+ import * as THREE from 'three';
+ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+ // 1. Scene Setup
+ const scene = new THREE.Scene();
+ scene.fog = new THREE.FogExp2(0x020202, 0.05);
+
+ const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
+ camera.position.set(0, 5, 12);
+ camera.lookAt(0, 0, 0);
+
+ const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+ renderer.setSize(window.innerWidth, window.innerHeight);
+ renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+ document.body.appendChild(renderer.domElement);
+
+ // 2. High-End Lighting & Reflections (Liquid Chrome effect)
+ const pmremGenerator = new THREE.PMREMGenerator(renderer);
+ const environmentTexture = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+ scene.environment = environmentTexture;
+
+ const ambientLight = new THREE.AmbientLight(0xffffff, 0.5);
+ scene.add(ambientLight);
+
+ // 3. The Particle System (InstancedMesh for performance)
+ const particleCount = 4000;
+ const geometry = new THREE.SphereGeometry(0.1, 16, 16);
+ const material = new THREE.MeshStandardMaterial({
+ color: 0xffffff,
+ metalness: 1.0,
+ roughness: 0.05,
+ envMapIntensity: 2.0
+ });
+
+ const instancedMesh = new THREE.InstancedMesh(geometry, material, particleCount);
+ scene.add(instancedMesh);
+
+ // Data arrays
+ const dummy = new THREE.Object3D();
+ const puddlePositions = [];
+ const emblemPositions = [];
+ const currentPositions = [];
+
+ // Generate Target Emblem Geometry (Torus Knot)
+ const emblemGeo = new THREE.TorusKnotGeometry(2, 0.6, 100, 16);
+ const emblemVertices = emblemGeo.attributes.position.array;
+
+ for (let i = 0; i < particleCount; i++) {
+ // STATE A: Puddle - random circle on floor
+ const radius = Math.random() * 6;
+ const theta = Math.random() * Math.PI * 2;
+ const px = Math.cos(theta) * radius;
+ const pz = Math.sin(theta) * radius;
+ const py = 0;
+ puddlePositions.push(new THREE.Vector3(px, py, pz));
+
+ // STATE B: Emblem - distribute along TorusKnot surface
+ const vertIndex = (i % (emblemVertices.length / 3)) * 3;
+ const ex = emblemVertices[vertIndex];
+ const ey = emblemVertices[vertIndex + 1];
+ const ez = emblemVertices[vertIndex + 2];
+ emblemPositions.push(new THREE.Vector3(ex, ey, ez));
+
+ // Start in puddle state
+ currentPositions.push(new THREE.Vector3(px, py, pz));
+ }
+
+ // Initialize all particles to puddle state
+ for (let i = 0; i < particleCount; i++) {
+ dummy.position.copy(puddlePositions[i]);
+ dummy.updateMatrix();
+ instancedMesh.setMatrixAt(i, dummy.matrix);
+ }
+ instancedMesh.instanceMatrix.needsUpdate = true;
+
+ // 4. Interaction State
+ let isMouseDown = false;
+ let morphProgress = 0; // 0 = puddle, 1 = emblem
+ const morphSpeed = 0.02;
+
+ // Mouse/Touch Events
+ window.addEventListener('mousedown', () => { isMouseDown = true; });
+ window.addEventListener('mouseup', () => { isMouseDown = false; });
+ window.addEventListener('touchstart', () => { isMouseDown = true; });
+ window.addEventListener('touchend', () => { isMouseDown = false; });
+
+ // 5. Animation Loop
+ const clock = new THREE.Clock();
+
+ function animate() {
+ requestAnimationFrame(animate);
+
+ const delta = clock.getDelta();
+ const time = clock.getElapsedTime();
+
+ // Update morph target based on mouse
+ if (isMouseDown) {
+ morphProgress = Math.min(1, morphProgress + morphSpeed);
+ } else {
+ morphProgress = Math.max(0, morphProgress - morphSpeed * 0.5);
+ }
+
+ // Gentle ambient motion in puddle mode
+ const wobble = Math.sin(time * 0.5) * 0.02;
+
+ // Update particle positions
+ for (let i = 0; i < particleCount; i++) {
+ const pos = currentPositions[i];
+ const target = morphProgress > 0.5 ? emblemPositions[i] : puddlePositions[i];
+ const start = morphProgress > 0.5 ? puddlePositions[i] : emblemPositions[i];
+
+ // Lerp with eased transition
+ const t = morphProgress;
+ pos.lerpVectors(start, target, t);
+
+ // Add subtle motion when in puddle
+ if (morphProgress < 0.1) {
+ pos.x += Math.sin(time + i * 0.1) * wobble;
+ pos.z += Math.cos(time + i * 0.1) * wobble;
+ }
+
+ dummy.position.copy(pos);
+ dummy.updateMatrix();
+ instancedMesh.setMatrixAt(i, dummy.matrix);
+ }
+
+ instancedMesh.instanceMatrix.needsUpdate = true;
+
+ // Slow camera orbit
+ camera.position.x = Math.sin(time * 0.1) * 2;
+ camera.position.z = 12 + Math.cos(time * 0.1) * 2;
+ camera.lookAt(0, 0, 0);
+
+ renderer.render(scene, camera);
+ }
+
+ // 6. Handle Resize
+ window.addEventListener('resize', () => {
+ camera.aspect = window.innerWidth / window.innerHeight;
+ camera.updateProjectionMatrix();
+ renderer.setSize(window.innerWidth, window.innerHeight);
+ });
+
+ animate();
+ </script>
+</body>
+</html>
