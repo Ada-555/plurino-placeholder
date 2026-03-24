@@ -63,111 +63,111 @@
  const instancedMesh = new THREE.InstancedMesh(geometry, material, particleCount);
  scene.add(instancedMesh);
 
- // Data arrays
+ // Data arrays to store the two states
  const dummy = new THREE.Object3D();
  const puddlePositions = [];
  const emblemPositions = [];
  const currentPositions = [];
 
- // Generate Target Emblem Geometry (Torus Knot)
+ // Generate Target Emblem Geometry (A sleek Torus Knot)
  const emblemGeo = new THREE.TorusKnotGeometry(2, 0.6, 100, 16);
  const emblemVertices = emblemGeo.attributes.position.array;
 
  for (let i = 0; i < particleCount; i++) {
- // STATE A: Puddle - random circle on floor
+ // --- STATE A: The Puddle ---
+ // Spread randomly in a circle on the floor
  const radius = Math.random() * 6;
  const theta = Math.random() * Math.PI * 2;
  const px = Math.cos(theta) * radius;
  const pz = Math.sin(theta) * radius;
- const py = 0;
+ const py = 0; // Flat on the floor
  puddlePositions.push(new THREE.Vector3(px, py, pz));
 
- // STATE B: Emblem - distribute along TorusKnot surface
- const vertIndex = (i % (emblemVertices.length / 3)) * 3;
- const ex = emblemVertices[vertIndex];
- const ey = emblemVertices[vertIndex + 1];
- const ez = emblemVertices[vertIndex + 2];
+ // --- STATE B: The Emblem ---
+ // Map particles to vertices of the 3D shape
+ const vIndex = (i % (emblemVertices.length / 3)) * 3;
+ const ex = emblemVertices[vIndex];
+ const ey = emblemVertices[vIndex + 1] + 2; // Lift off the floor
+ const ez = emblemVertices[vIndex + 2];
  emblemPositions.push(new THREE.Vector3(ex, ey, ez));
 
- // Start in puddle state
+ // Initialize current positions to the puddle
  currentPositions.push(new THREE.Vector3(px, py, pz));
- }
-
- // Initialize all particles to puddle state
- for (let i = 0; i < particleCount; i++) {
- dummy.position.copy(puddlePositions[i]);
+ 
+ // Set initial matrix
+ dummy.position.set(px, py, pz);
  dummy.updateMatrix();
  instancedMesh.setMatrixAt(i, dummy.matrix);
  }
- instancedMesh.instanceMatrix.needsUpdate = true;
 
- // 4. Interaction State
- let isMouseDown = false;
- let morphProgress = 0; // 0 = puddle, 1 = emblem
- const morphSpeed = 0.02;
+ // 4. Interaction Logic
+ let isHolding = false;
 
- // Mouse/Touch Events
- window.addEventListener('mousedown', () => { isMouseDown = true; });
- window.addEventListener('mouseup', () => { isMouseDown = false; });
- window.addEventListener('touchstart', () => { isMouseDown = true; });
- window.addEventListener('touchend', () => { isMouseDown = false; });
+ window.addEventListener('mousedown', () => isHolding = true);
+ window.addEventListener('mouseup', () => isHolding = false);
+ window.addEventListener('touchstart', () => isHolding = true);
+ window.addEventListener('touchend', () => isHolding = false);
+
+ // Handle window resize
+ window.addEventListener('resize', () => {
+ camera.aspect = window.innerWidth / window.innerHeight;
+ camera.updateProjectionMatrix();
+ renderer.setSize(window.innerWidth, window.innerHeight);
+ });
 
  // 5. Animation Loop
  const clock = new THREE.Clock();
 
  function animate() {
  requestAnimationFrame(animate);
-
- const delta = clock.getDelta();
  const time = clock.getElapsedTime();
 
- // Update morph target based on mouse
- if (isMouseDown) {
- morphProgress = Math.min(1, morphProgress + morphSpeed);
- } else {
- morphProgress = Math.max(0, morphProgress - morphSpeed * 0.5);
- }
-
- // Gentle ambient motion in puddle mode
- const wobble = Math.sin(time * 0.5) * 0.02;
-
- // Update particle positions
  for (let i = 0; i < particleCount; i++) {
- const pos = currentPositions[i];
- const target = morphProgress > 0.5 ? emblemPositions[i] : puddlePositions[i];
- const start = morphProgress > 0.5 ? puddlePositions[i] : emblemPositions[i];
+ const currentPos = currentPositions[i];
+ const targetPos = isHolding ? emblemPositions[i] : puddlePositions[i];
 
- // Lerp with eased transition
- const t = morphProgress;
- pos.lerpVectors(start, target, t);
-
- // Add subtle motion when in puddle
- if (morphProgress < 0.1) {
- pos.x += Math.sin(time + i * 0.1) * wobble;
- pos.z += Math.cos(time + i * 0.1) * wobble;
+ // Add organic "breathing" motion to the puddle state
+ let yOffset = 0;
+ if (!isHolding) {
+ // Simulates liquid rippling based on distance from center and time
+ const dist = Math.sqrt(targetPos.x * targetPos.x + targetPos.z * targetPos.z);
+ yOffset = Math.sin(dist * 2 - time * 3) * 0.15 + 0.15; 
  }
 
- dummy.position.copy(pos);
+ // Calculate where the particle should move towards
+ const finalTarget = new THREE.Vector3(
+ targetPos.x,
+ targetPos.y + yOffset,
+ targetPos.z
+ );
+
+ // Lerp (Interpolate) for smooth, heavy movement
+ // Use a faster lerp when forming, slower when melting to simulate gravity/viscosity
+ const lerpSpeed = isHolding ? 0.08 : 0.04;
+ currentPos.lerp(finalTarget, lerpSpeed);
+
+ dummy.position.copy(currentPos);
+ 
+ // Add a slight rotation to the emblem state for visual flair
+ if(isHolding) {
+ dummy.rotation.set(time * 0.2, time * 0.5, 0);
+ } else {
+ dummy.rotation.set(0,0,0);
+ }
+
  dummy.updateMatrix();
  instancedMesh.setMatrixAt(i, dummy.matrix);
  }
 
  instancedMesh.instanceMatrix.needsUpdate = true;
 
- // Slow camera orbit
- camera.position.x = Math.sin(time * 0.1) * 2;
- camera.position.z = 12 + Math.cos(time * 0.1) * 2;
- camera.lookAt(0, 0, 0);
+ // Slowly rotate the camera around the scene
+ camera.position.x = Math.sin(time * 0.2) * 12;
+ camera.position.z = Math.cos(time * 0.2) * 12;
+ camera.lookAt(0, 1, 0);
 
  renderer.render(scene, camera);
  }
-
- // 6. Handle Resize
- window.addEventListener('resize', () => {
- camera.aspect = window.innerWidth / window.innerHeight;
- camera.updateProjectionMatrix();
- renderer.setSize(window.innerWidth, window.innerHeight);
- });
 
  animate();
  </script>
